@@ -1,0 +1,68 @@
+{
+  "name": "RDA-Dashboard-Stale-Lead-Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 10,17 * * *" }] }
+      },
+      "id": "cron",
+      "name": "10am + 5pm IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.NEXT_PUBLIC_SUPABASE_URL}}/rest/v1/leads?select=id,name,phone,assigned_to,created_at&call_status=eq.not_called&assigned_to=not.is.null&created_at=lt.{{ $now.minus(24,'hours').toISO() }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey",        "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "=Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        }
+      },
+      "id": "fetch",
+      "name": "Fetch stale leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const leads = $input.first().json;\nif (!leads || leads.length === 0) return [];\nconst lines = leads.map(l => `• ${l.name || '(no name)'} — ${l.phone || '—'} (created ${new Date(l.created_at).toLocaleDateString('en-IN')})`).join('\\n');\nreturn [{ json: { count: leads.length, body: `⚠️ ${leads.length} assigned leads not yet called (>24h):\\n\\n${lines}` } }];"
+      },
+      "id": "format",
+      "name": "Format message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_ADMIN_CHAT_ID}}" },
+            { "name": "text",    "value": "={{$json.body}}" }
+          ]
+        }
+      },
+      "id": "tg",
+      "name": "Telegram stale alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    }
+  ],
+  "connections": {
+    "10am + 5pm IST":    { "main": [[{ "node": "Fetch stale leads", "type": "main", "index": 0 }]] },
+    "Fetch stale leads": { "main": [[{ "node": "Format message",    "type": "main", "index": 0 }]] },
+    "Format message":    { "main": [[{ "node": "Telegram stale alert", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false,
+  "tags": ["rda-dashboard", "leads", "alerts"]
+}

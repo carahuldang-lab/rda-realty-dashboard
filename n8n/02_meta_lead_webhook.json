@@ -1,0 +1,156 @@
+{
+  "name": "RDA-Dashboard-Meta-Lead-Webhook",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "meta-leads",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "wh",
+      "name": "Meta webhook POST",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "meta-leads"
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "meta-leads",
+        "responseMode": "responseNode"
+      },
+      "id": "wh-verify",
+      "name": "Meta verify GET",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 480]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{$json.query['hub.verify_token']}}", "value2": "={{$env.META_VERIFY_TOKEN}}" }]
+        }
+      },
+      "id": "verify-check",
+      "name": "Verify token match?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 480]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{$json.query['hub.challenge']}}"
+      },
+      "id": "verify-ok",
+      "name": "Echo challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [680, 420]
+    },
+    {
+      "parameters": { "respondWith": "text", "responseBody": "forbidden", "options": { "responseCode": 403 } },
+      "id": "verify-fail",
+      "name": "403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [680, 540]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Meta lead payload into a flat record matching our `leads` schema.\nconst entries = $input.first().json.body?.entry || [];\nconst out = [];\nfor (const e of entries) {\n  for (const ch of (e.changes || [])) {\n    if (ch.field !== 'leadgen') continue;\n    const v = ch.value || {};\n    out.push({\n      source: 'meta_ads',\n      source_detail: `form_id=${v.form_id}, page_id=${v.page_id}`,\n      raw_payload: v,\n      // Field values come back as an array { name, values: [...] } — we'll need\n      // a second step to fetch the full lead via Graph API using leadgen_id.\n      leadgen_id: v.leadgen_id,\n      page_id: v.page_id,\n    });\n  }\n}\nreturn out.map(o => ({ json: o }));"
+      },
+      "id": "parse",
+      "name": "Parse leadgen events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 220]
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.facebook.com/v21.0/{{$json.leadgen_id}}",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [{ "name": "access_token", "value": "={{$env.META_PAGE_ACCESS_TOKEN}}" }]
+        }
+      },
+      "id": "fetch-lead",
+      "name": "Fetch full lead via Graph API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 220]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Flatten field_data array into named fields.\nconst lead = $input.first().json;\nconst fields = {};\nfor (const f of (lead.field_data || [])) fields[f.name] = (f.values || [])[0];\nreturn [{ json: {\n  source: 'meta_ads',\n  source_detail: $('Parse leadgen events').first().json.source_detail,\n  name:  fields.full_name || fields.name || null,\n  email: fields.email || null,\n  phone: fields.phone_number || fields.phone || null,\n  whatsapp_number: fields.phone_number || null,\n  location_interest: fields.city || fields.location || null,\n  bhk_interest:     fields.bhk || fields.configuration || null,\n  budget_min:       fields.budget_min || null,\n  budget_max:       fields.budget_max || null,\n  raw_payload: lead,\n} }];"
+      },
+      "id": "flatten",
+      "name": "Flatten to leads row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NEXT_PUBLIC_SUPABASE_URL}}/rest/v1/leads",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey",        "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "=Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Content-Type",  "value": "application/json" },
+            { "name": "Prefer",        "value": "return=representation" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "insert",
+      "name": "Insert into Supabase leads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_ADMIN_CHAT_ID}}" },
+            { "name": "text", "value": "=🆕 New Meta lead\\n\\nName: {{$json[0].name}}\\nPhone: {{$json[0].phone}}\\nLocation: {{$json[0].location_interest}}\\n\\nAssign in dashboard." }
+          ]
+        }
+      },
+      "id": "tg",
+      "name": "Telegram alert admins",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 220]
+    },
+    {
+      "parameters": { "respondWith": "text", "responseBody": "ok" },
+      "id": "ok",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1340, 360]
+    }
+  ],
+  "connections": {
+    "Meta webhook POST":   { "main": [[{ "node": "Parse leadgen events", "type": "main", "index": 0 }]] },
+    "Parse leadgen events":{ "main": [[{ "node": "Fetch full lead via Graph API", "type": "main", "index": 0 }]] },
+    "Fetch full lead via Graph API": { "main": [[{ "node": "Flatten to leads row", "type": "main", "index": 0 }]] },
+    "Flatten to leads row":{ "main": [[{ "node": "Insert into Supabase leads", "type": "main", "index": 0 }]] },
+    "Insert into Supabase leads":    { "main": [[{ "node": "Telegram alert admins", "type": "main", "index": 0 }, { "node": "Respond 200", "type": "main", "index": 0 }]] },
+    "Meta verify GET":     { "main": [[{ "node": "Verify token match?", "type": "main", "index": 0 }]] },
+    "Verify token match?": { "main": [[{ "node": "Echo challenge", "type": "main", "index": 0 }], [{ "node": "403", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false,
+  "tags": ["rda-dashboard", "leads", "meta"]
+}

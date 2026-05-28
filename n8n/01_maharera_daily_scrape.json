@@ -1,0 +1,87 @@
+{
+  "name": "RDA-Dashboard-MahaRERA-Daily-Scrape",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": { "interval": [{ "field": "cronExpression", "expression": "0 2 * * *" }] }
+      },
+      "id": "cron-trigger",
+      "name": "Every day 02:00 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            { "name": "pins", "value": "411045,411057,411014,411038,411033,411027,411007" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "pins-config",
+      "name": "Target Pin Codes",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "command": "cd /opt/rda-scraper && source .venv/bin/activate && python -m src.main --pins {{$json.pins}} --max 100"
+      },
+      "id": "exec-scraper",
+      "name": "Run Python scraper",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_ADMIN_CHAT_ID}}" },
+            { "name": "text", "value": "=✅ MahaRERA scrape complete\\n\\nStdout:\\n{{$json.stdout.slice(-800)}}" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "tg-success",
+      "name": "Telegram: success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 220]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_ADMIN_CHAT_ID}}" },
+            { "name": "text", "value": "=❌ MahaRERA scrape FAILED\\n\\n{{$json.stderr || $json.error}}" }
+          ]
+        }
+      },
+      "id": "tg-failure",
+      "name": "Telegram: failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 400],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every day 02:00 IST": { "main": [[{ "node": "Target Pin Codes", "type": "main", "index": 0 }]] },
+    "Target Pin Codes":    { "main": [[{ "node": "Run Python scraper", "type": "main", "index": 0 }]] },
+    "Run Python scraper":  {
+      "main":  [[{ "node": "Telegram: success", "type": "main", "index": 0 }]],
+      "error": [[{ "node": "Telegram: failure", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false,
+  "tags": ["rda-dashboard", "scraper"]
+}

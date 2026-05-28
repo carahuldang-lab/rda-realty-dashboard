@@ -1,0 +1,79 @@
+{
+  "name": "RDA-Dashboard-Website-Form-Webhook",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "website-lead", "responseMode": "responseNode" },
+      "id": "wh",
+      "name": "Website form POST",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "website-lead"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || {};\nreturn [{ json: {\n  source: b.source === 'google_ads' ? 'google_ads' : 'website',\n  source_detail: b.campaign || b.utm_campaign || null,\n  name: b.name || null,\n  email: b.email || null,\n  phone: b.phone || b.mobile || null,\n  whatsapp_number: b.whatsapp || b.phone || null,\n  location_interest: b.location || b.locality || null,\n  pin_code_interest: b.pin || b.pincode || null,\n  bhk_interest: b.bhk || null,\n  budget_min: b.budget_min || null,\n  budget_max: b.budget_max || null,\n  raw_payload: b,\n} }];"
+      },
+      "id": "normalize",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.NEXT_PUBLIC_SUPABASE_URL}}/rest/v1/leads",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey",        "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "=Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Content-Type",  "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "insert",
+      "name": "Insert lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.telegram.org/bot{{$env.TELEGRAM_BOT_TOKEN}}/sendMessage",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            { "name": "chat_id", "value": "={{$env.TELEGRAM_ADMIN_CHAT_ID}}" },
+            { "name": "text", "value": "=🆕 New website lead\\n\\nName: {{$json.name}}\\nPhone: {{$json.phone}}\\nLocation: {{$json.location_interest}}" }
+          ]
+        }
+      },
+      "id": "tg",
+      "name": "Telegram alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 220]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={ \"ok\": true }" },
+      "id": "ok",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [900, 380]
+    }
+  ],
+  "connections": {
+    "Website form POST": { "main": [[{ "node": "Normalize", "type": "main", "index": 0 }]] },
+    "Normalize":         { "main": [[{ "node": "Insert lead", "type": "main", "index": 0 }]] },
+    "Insert lead":       { "main": [[{ "node": "Telegram alert", "type": "main", "index": 0 }, { "node": "Respond OK", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false,
+  "tags": ["rda-dashboard", "leads", "website"]
+}
